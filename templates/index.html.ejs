@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>计算思维大作业 · 作品展示</title>
+    <meta name="description" content="2024-2025 学年春季学期 · 计算思维课程期末大作业作品展示" />
+    <link rel="stylesheet" href="assets/style.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="wrap">
+        <div class="brand">
+          <h1>计算思维 · 作品展示墙</h1>
+          <p class="sub">算法可视化 &amp; 交互游戏开发 · 2024-2025 春季学期</p>
+        </div>
+        <div class="stats">
+          <div><strong><%= stats.total %></strong><span>总作品</span></div>
+          <div><strong><%= stats.trackA %></strong><span>Track A · 算法可视化</span></div>
+          <div><strong><%= stats.trackB %></strong><span>Track B · 交互游戏</span></div>
+        </div>
+      </div>
+    </header>
+
+    <main class="wrap">
+      <section class="toolbar">
+        <input id="q" type="search" placeholder="搜索学号 / 姓名 / 作品名 / 标签…" autocomplete="off" />
+        <div class="filters">
+          <button class="chip active" data-track="">全部</button>
+          <button class="chip" data-track="A">Track A</button>
+          <button class="chip" data-track="B">Track B</button>
+          <% stats.categories.forEach(function(cat){ %>
+            <button class="chip cat" data-category="<%= cat %>"><%= cat %></button>
+          <% }); %>
+        </div>
+      </section>
+
+      <% if (cards.length === 0) { %>
+        <div class="empty">
+          <h2>暂无作品</h2>
+          <p>助教正在初始化仓库，请稍后刷新。</p>
+        </div>
+      <% } %>
+
+      <section id="grid" class="grid">
+        <% cards.forEach(function(c){ %>
+          <article class="card"
+                   data-track="<%= c.track %>"
+                   data-category="<%= c.category %>"
+                   data-search="<%= [c.studentId, c.studentName, c.projectTitle, c.path, (c.tags||[]).join(' ')].join(' ').toLowerCase() %>">
+            <a class="thumb" href="<%= c.pagesUrl %>" target="_blank" rel="noopener">
+              <% if (c.thumbnail) { %>
+                <img src="<%= c.thumbnail %>" alt="<%= c.projectTitle %> 缩略图" loading="lazy" />
+              <% } else { %>
+                <div class="placeholder"><%= (c.projectTitle || c.name || '?').slice(0, 1) %></div>
+              <% } %>
+              <% if (c.track) { %><span class="badge track-<%= c.track %>">Track <%= c.track %></span><% } %>
+            </a>
+            <div class="meta">
+              <h3><%= c.projectTitle %></h3>
+              <p class="author">
+                <% if (c.studentId) { %><span class="sid"><%= c.studentId %></span><% } %>
+                <% if (c.studentName) { %><span class="sname"><%= c.studentName %></span><% } %>
+              </p>
+              <% if (c.description) { %><p class="desc"><%= c.description %></p><% } %>
+              <% if ((c.tags||[]).length) { %>
+                <p class="tags">
+                  <% c.tags.forEach(function(t){ %><span>#<%= t %></span><% }) %>
+                </p>
+              <% } %>
+              <div class="actions">
+                <a class="btn primary" href="<%= c.pagesUrl %>" target="_blank" rel="noopener">在线体验</a>
+                <a class="btn" href="<%= c.repoUrl %>" target="_blank" rel="noopener">源码</a>
+                <% if (c.video) { %><a class="btn" href="<%= c.video %>" target="_blank" rel="noopener">视频</a><% } %>
+              </div>
+            </div>
+          </article>
+        <% }); %>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap">
+        <p>构建时间：<%= buildTime %> · 门户由 GitLab CI 自动生成</p>
+        <p><a href="https://gitlab.com/<%= groupPath %>" target="_blank" rel="noopener">课程 Group 仓库</a></p>
+      </div>
+    </footer>
+
+    <script src="assets/app.js"></script>
+  </body>
+</html>
