@@ -3,13 +3,13 @@
 //
 // 环境变量：
 //   GITLAB_HOST        默认 https://gitlab.com
-//   GROUP_PATH         必填，例如 cs-computational-thinking-2025
+//   GROUP_PATH         必填，例如 thu-computational-thinking-2026-spring
 //   GROUP_READ_TOKEN   建议设置（Group Access Token，Scope: read_api / read_repository）
 //   CI_JOB_TOKEN       CI 环境自动注入，回落用（仅限当前项目权限，跨项目会 404）
 //   EXCLUDED_PROJECTS  逗号分隔，不参与聚合的项目 path
 //
 // 本地调试：
-//   GROUP_PATH=cs-computational-thinking-2025 GROUP_READ_TOKEN=glpat-xxxx node build.js
+//   GROUP_PATH=thu-computational-thinking-2026-spring GROUP_READ_TOKEN=glpat-xxxx node build.js
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -19,8 +19,9 @@ import ejs from 'ejs';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const GITLAB_HOST = (process.env.GITLAB_HOST || 'https://gitlab.com').replace(/\/$/, '');
-const GROUP_PATH = process.env.GROUP_PATH || 'cs-computational-thinking-2025';
-const TOKEN = process.env.GROUP_READ_TOKEN || process.env.CI_JOB_TOKEN || '';
+const GROUP_PATH = process.env.GROUP_PATH || 'thu-computational-thinking-2026-spring';
+// 可选：对于 Public 项目，无 token 也能读取；若有 Internal/Private 需填 PAT
+const TOKEN = process.env.GROUP_READ_TOKEN || process.env.GITLAB_TOKEN || '';
 const EXCLUDED = new Set(
   (process.env.EXCLUDED_PROJECTS ||
     `${GROUP_PATH}.gitlab.io,template-homework,portal`)
@@ -105,10 +106,7 @@ async function copyDir(src, dest) {
 }
 
 async function main() {
-  console.log(`[portal] 构建开始  group=${GROUP_PATH}  host=${GITLAB_HOST}`);
-  if (!TOKEN) {
-    console.warn('[portal] 未检测到 GROUP_READ_TOKEN，跨项目 API 可能失败');
-  }
+  console.log(`[portal] 构建开始  group=${GROUP_PATH}  host=${GITLAB_HOST}  auth=${TOKEN ? 'token' : 'anonymous'}`);
 
   // 1) 获取 group id
   const groupRes = await api(`/groups/${encodeURIComponent(GROUP_PATH)}`);
