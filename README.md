@@ -1,49 +1,49 @@
 # Portal · 作品汇总门户
 
 这是 **计算思维课程大作业展示门户** 的源码。
-部署后作为 **Group Pages** 对外访问：`https://thu-computational-thinking-2026-spring.gitlab.io/`
+部署后作为 **Organization Pages** 对外访问：`https://THU-Computational-Thinking-2026-Spring.github.io/`
 
 ## 工作原理
 
 ```
-CI 触发（push / schedule / trigger）
- └─ 调用 GitLab API：列出 group 下所有项目
-    └─ 逐项目读取 metadata.json + public/thumbnail.*
+Actions 触发（push / schedule / workflow_dispatch / repository_dispatch）
+ └─ 调用 GitHub API：列出 org 下所有公开仓库
+    └─ 逐仓库读取 metadata.json + public/thumbnail.*
        └─ EJS 渲染 index.html + 生成 works.json
-          └─ 部署为 GitLab Pages
+          └─ 部署为 GitHub Pages
 ```
 
 ## 项目结构
 
 ```text
 portal/
-├── .gitlab-ci.yml          # CI：构建并发布到 Pages
+├── .github/
+│   └── workflows/
+│       └── deploy.yml          # CI：构建并发布到 GitHub Pages
 ├── package.json
-├── build.js                # 核心：抓 API + 渲染
+├── build.js                    # 核心：调 GitHub API + 渲染
 ├── templates/
-│   └── index.html.ejs      # 首页模板
+│   └── index.html.ejs          # 首页模板
 ├── assets/
-│   ├── style.css           # 门户样式
-│   └── app.js              # 客户端搜索/筛选
-└── public/                 # CI 构建产物（已 gitignore）
+│   ├── style.css               # 门户样式
+│   └── app.js                  # 客户端搜索/筛选
+└── public/                     # CI 构建产物（已 gitignore）
 ```
 
 ## 部署步骤
 
-1. 在 group `thu-computational-thinking-2026-spring` 下创建一个名为 **`thu-computational-thinking-2026-spring.gitlab.io`** 的项目
-   （项目名必须等于 group path + `.gitlab.io`，这是 Group Pages 的强制规则）
-2. 将本目录（portal/）内容 push 到该项目的 main 分支
+1. 将本目录（`portal/`）内容推送到仓库 **`THU-Computational-Thinking-2026-Spring.github.io`** 的 main 分支
+2. 进入仓库 → **Settings → Pages**，将 Source 设为 **"GitHub Actions"**
 3. **Token（可选）**：
-   - 如果 group 和所有学生项目都是 Public（本方案默认），**无需任何 token**，匿名即可构建
-   - 若存在 Internal/Private 项目，需在 **Settings → CI/CD → Variables** 中添加
-     `GROUP_READ_TOKEN`（Personal Access Token，Scope: `read_api` + `read_repository`，
-     Free 计划请用个人 PAT，不要找 Group Access Token）
-4. 在 **Build → Pipeline schedules** 中新建一个定时任务：
-   - Description: `Daily rebuild`
-   - Interval: `0 2 * * *`（每天 02:00 UTC ≈ 北京 10:00）
-5. 在 **Settings → CI/CD → Pipeline triggers** 中新建一个 trigger，记下 token（形如 `glptt-...`）：
-   - 学生仓库 Webhook 会指向：
-     `https://gitlab.com/api/v4/projects/<portal-id>/trigger/pipeline?token=<trigger-token>&ref=main`
+   - 如果 org 和所有学生仓库都是 Public（本方案默认），**无需任何额外 token**，
+     Actions 默认的 `GITHUB_TOKEN` 已足够
+   - 若存在 Private 仓库，需在仓库 **Settings → Secrets and variables → Actions** 中添加
+     `ORG_READ_TOKEN`（Classic PAT，scope: `repo`），并修改 `deploy.yml` 中对应变量名
+4. 手动触发首次构建：Actions → **Build and Deploy Portal** → **Run workflow**
+
+定时重建已在 `deploy.yml` 中配置（每天 02:00 UTC），无需额外设置。
+
+学生每次 push 后，其仓库中的 `notify-portal.yml` 会通过 `repository_dispatch` 触发此 workflow。
 
 ## 本地调试
 
@@ -51,9 +51,9 @@ portal/
 cd portal
 npm install
 
-export GROUP_PATH=thu-computational-thinking-2026-spring
-# 可选（公开项目可省略）：
-# export GROUP_READ_TOKEN=glpat-xxxxxxxxxxxxxxxxxxxx
+export ORG=THU-Computational-Thinking-2026-Spring
+# 可选（公开仓库可省略）：
+# export GITHUB_TOKEN=ghp_xxxxxxxxxxxxxxxxxxxx
 
 npm run build      # 生成 public/
 npm run preview    # 起本地服务预览
@@ -63,15 +63,14 @@ npm run preview    # 起本地服务预览
 
 | 变量 | 必填 | 默认 | 说明 |
 |---|---|---|---|
-| `GITLAB_HOST` | 否 | `https://gitlab.com` | GitLab 实例 |
-| `GROUP_PATH` | 是 | `thu-computational-thinking-2026-spring` | group path（非 ID） |
-| `GROUP_READ_TOKEN` | 否 | | 仅在存在 Internal/Private 项目时需要（Personal Access Token） |
-| `GITLAB_TOKEN` | 否 | | 本地调试时的别名 |
-| `EXCLUDED_PROJECTS` | 否 | `<group>.gitlab.io,template-homework,portal` | 逗号分隔 path |
+| `GITHUB_API` | 否 | `https://api.github.com` | GitHub API 地址（企业版可改） |
+| `ORG` | 是 | `THU-Computational-Thinking-2026-Spring` | Organization 名称 |
+| `GITHUB_TOKEN` | 否 | Actions 自动注入 | PAT（仅在有 Private 仓库时需手动设置） |
+| `EXCLUDED_REPOS` | 否 | `<org>.github.io,template-homework` | 逗号分隔，不参与聚合的仓库名 |
 
 ## 产物说明
 
 - `public/index.html` — 首页
 - `public/works.json` — 所有作品元数据（供外部调用或备份）
-- `public/thumbs/<project-path>.(png\|jpg\|svg)` — 各作品缩略图
+- `public/thumbs/<repo-name>.(png|jpg|svg)` — 各作品缩略图
 - `public/assets/` — 样式与脚本
