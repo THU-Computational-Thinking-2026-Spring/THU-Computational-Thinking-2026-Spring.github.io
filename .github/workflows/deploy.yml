@@ -1,0 +1,64 @@
+# Portal CI: 调用 GitHub API 聚合所有同学作业 → 渲染静态首页 → 部署到 GitHub Pages
+
+name: Build and Deploy Portal
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    # 每日 02:00 UTC 定时构建
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+  repository_dispatch:
+    types: [student-push]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# 同一时间只允许一次部署，但不取消已进行中的流程
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci --no-audit --no-fund
+
+      - name: Build portal
+        run: node build.js
+        env:
+          ORG: THU-Computational-Thinking-2026-Spring
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # 逗号分隔，不参与聚合的仓库名
+          EXCLUDED_REPOS: THU-Computational-Thinking-2026-Spring.github.io,template-homework
+          # 若学生仓库为 Private，可在仓库 Settings → Secrets 中添加 ORG_READ_TOKEN（PAT，Scope: repo）
+
+      - name: List output
+        run: ls -la public/
+
+      - uses: actions/configure-pages@v4
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./public
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

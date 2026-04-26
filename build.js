@@ -1,15 +1,14 @@
 // @ts-check
-// 门户构建脚本：扫描 GitLab Group 下所有同学项目 → 抓取 metadata.json / 缩略图 → 渲染静态首页
+// 门户构建脚本：扫描 GitHub Org 下所有同学项目 → 抓取 metadata.json / 缩略图 → 渲染静态首页
 //
 // 环境变量：
-//   GITLAB_HOST        默认 https://gitlab.com
-//   GROUP_PATH         必填，例如 thu-computational-thinking-2026-spring
-//   GROUP_READ_TOKEN   建议设置（Group Access Token，Scope: read_api / read_repository）
-//   CI_JOB_TOKEN       CI 环境自动注入，回落用（仅限当前项目权限，跨项目会 404）
-//   EXCLUDED_PROJECTS  逗号分隔，不参与聚合的项目 path
+//   GITHUB_API     默认 https://api.github.com
+//   ORG            必填，例如 THU-Computational-Thinking-2026-Spring
+//   GITHUB_TOKEN   建议设置（GITHUB_TOKEN 或 PAT，Scope: repo / read:org）
+//   EXCLUDED_REPOS 逗号分隔，不参与聚合的仓库名
 //
 // 本地调试：
-//   GROUP_PATH=thu-computational-thinking-2026-spring GROUP_READ_TOKEN=glpat-xxxx node build.js
+//   ORG=THU-Computational-Thinking-2026-Spring GITHUB_TOKEN=ghp_xxxx node build.js
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -18,13 +17,12 @@ import ejs from 'ejs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-const GITLAB_HOST = (process.env.GITLAB_HOST || 'https://gitlab.com').replace(/\/$/, '');
-const GROUP_PATH = process.env.GROUP_PATH || 'thu-computational-thinking-2026-spring';
-// 可选：对于 Public 项目，无 token 也能读取；若有 Internal/Private 需填 PAT
-const TOKEN = process.env.GROUP_READ_TOKEN || process.env.GITLAB_TOKEN || '';
+const GITHUB_API = (process.env.GITHUB_API || 'https://api.github.com').replace(/\/$/, '');
+const ORG = process.env.ORG || 'THU-Computational-Thinking-2026-Spring';
+// GITHUB_TOKEN 在 Actions 中由 secrets.GITHUB_TOKEN 自动注入
+const TOKEN = process.env.GITHUB_TOKEN || '';
 const EXCLUDED = new Set(
-  (process.env.EXCLUDED_PROJECTS ||
-    `${GROUP_PATH}.gitlab.io,template-homework,portal`)
+  (process.env.EXCLUDED_REPOS || `${ORG}.github.io,template-homework`)
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean),
@@ -33,45 +31,54 @@ const EXCLUDED = new Set(
 const OUT_DIR = path.join(__dirname, 'public');
 const THUMBS_DIR = path.join(OUT_DIR, 'thumbs');
 
-/** 统一的 GitLab API 请求封装 */
-async function api(urlPath, { asBuffer = false } = {}) {
-  const url = `${GITLAB_HOST}/api/v4${urlPath}`;
-  const headers = {};
-  if (TOKEN) headers['PRIVATE-TOKEN'] = TOKEN;
-  const res = await fetch(url, { headers });
+const apiHeaders = {
+  Accept: 'application/vnd.github+json',
+  'X-GitHub-Api-Version': '2022-11-28',
+  ...(TOKEN ? { Authorization: `Bearer ${TOKEN}` } : {}),
+};
+
+/** 统一的 GitHub API GET 请求封装，返回 Response 对象 */
+async function apiGet(urlOrPath) {
+  const url = urlOrPath.startsWith('http') ? urlOrPath : `${GITHUB_API}${urlOrPath}`;
+  const res = await fetch(url, { headers: apiHeaders });
   if (res.status === 404) return null;
   if (!res.ok) {
     const text = await res.text().catch(() => '');
-    throw new Error(`GitLab API ${res.status}: ${url}\n${text.slice(0, 400)}`);
+    throw new Error(`GitHub API ${res.status}: ${url}\n${text.slice(0, 400)}`);
   }
-  return asBuffer ? Buffer.from(await res.arrayBuffer()) : res;
+  return res;
 }
 
-/** 分页拉取整个数组 */
+/** 分页拉取整个数组，解析 Link header 中的 rel="next" */
 async function apiPaged(urlPath) {
   const results = [];
-  let page = 1;
-  while (true) {
-    const sep = urlPath.includes('?') ? '&' : '?';
-    const res = await api(`${urlPath}${sep}per_page=100&page=${page}`);
-    if (!res) break;
+  let url = `${GITHUB_API}${urlPath}${urlPath.includes('?') ? '&' : '?'}per_page=100`;
+  while (url) {
+    const res = await fetch(url, { headers: apiHeaders });
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new Error(`GitHub API ${res.status}: ${url}\n${text.slice(0, 400)}`);
+    }
     const chunk = await res.json();
     if (!Array.isArray(chunk) || chunk.length === 0) break;
     results.push(...chunk);
-    const nextPage = res.headers.get('x-next-page');
-    if (!nextPage) break;
-    page = Number(nextPage);
+    const link = res.headers.get('link');
+    url = link?.match(/<([^>]+)>;\s*rel="next"/)?.[1] ?? null;
   }
   return results;
 }
 
-/** 从项目中读取一个文件（字符串或 Buffer） */
-async function readProjectFile(projectId, filePath, ref, asBuffer = false) {
-  const encoded = encodeURIComponent(filePath);
-  const url = `/projects/${projectId}/repository/files/${encoded}/raw?ref=${encodeURIComponent(ref)}`;
-  const res = await api(url, { asBuffer });
-  if (!res) return null;
-  if (asBuffer) return res; // 已经是 Buffer
+/** 从仓库中读取一个文件（字符串或 Buffer），使用 raw.githubusercontent.com */
+async function readRepoFile(repo, filePath, ref, asBuffer = false) {
+  const rawUrl = `https://raw.githubusercontent.com/${ORG}/${repo}/${encodeURIComponent(ref)}/${filePath}`;
+  const headers = TOKEN ? { Authorization: `Bearer ${TOKEN}` } : {};
+  const res = await fetch(rawUrl, { headers });
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    console.warn(`  [warn] 读取文件失败 ${repo}/${filePath}: HTTP ${res.status}`);
+    return null;
+  }
+  if (asBuffer) return Buffer.from(await res.arrayBuffer());
   return await res.text();
 }
 
@@ -86,11 +93,9 @@ function safeJson(text) {
   }
 }
 
-/** 猜测 Pages URL：gitlab.com 上 group 项目的 Pages 路径 */
-function guessPagesUrl(project) {
-  // 规则：https://<group>.gitlab.io/<project-path>/
-  // 仅当项目 namespace 就是 group 且有 Pages 构建时有效
-  return `https://${GROUP_PATH}.gitlab.io/${project.path}/`;
+/** 猜测 GitHub Pages URL */
+function guessPagesUrl(repoName) {
+  return `https://${ORG}.github.io/${repoName}/`;
 }
 
 /** 复制整个资源目录 */
@@ -106,78 +111,71 @@ async function copyDir(src, dest) {
 }
 
 async function main() {
-  console.log(`[portal] 构建开始  group=${GROUP_PATH}  host=${GITLAB_HOST}  auth=${TOKEN ? 'token' : 'anonymous'}`);
+  console.log(`[portal] 构建开始  org=${ORG}  api=${GITHUB_API}  auth=${TOKEN ? 'token' : 'anonymous'}`);
 
-  // 1) 获取 group id
-  const groupRes = await api(`/groups/${encodeURIComponent(GROUP_PATH)}`);
-  if (!groupRes) throw new Error(`找不到 Group：${GROUP_PATH}`);
-  const group = await groupRes.json();
+  // 1) 列出 org 下所有公开仓库
+  const rawRepos = await apiPaged(`/orgs/${encodeURIComponent(ORG)}/repos?type=public&sort=full_name`);
+  console.log(`[portal] org 下共 ${rawRepos.length} 个仓库`);
 
-  // 2) 列出 group 下直接项目（不含子组）
-  const rawProjects = await apiPaged(
-    `/groups/${group.id}/projects?include_subgroups=false&archived=false&order_by=path&sort=asc`,
-  );
-  console.log(`[portal] group 下共 ${rawProjects.length} 个项目`);
-
-  // 3) 清理输出目录
+  // 2) 清理输出目录
   await fs.rm(OUT_DIR, { recursive: true, force: true });
   await fs.mkdir(THUMBS_DIR, { recursive: true });
 
-  // 4) 逐个抓取 metadata.json + thumbnail
+  // 3) 逐个抓取 metadata.json + thumbnail
   const cards = [];
-  for (const p of rawProjects) {
-    if (EXCLUDED.has(p.path)) {
-      console.log(`  [skip] ${p.path}（在排除列表）`);
+  for (const repo of rawRepos) {
+    if (EXCLUDED.has(repo.name)) {
+      console.log(`  [skip] ${repo.name}（在排除列表）`);
       continue;
     }
-    const ref = p.default_branch || 'main';
-    console.log(`  [scan] ${p.path} @ ${ref}`);
+    const ref = repo.default_branch || 'main';
+    console.log(`  [scan] ${repo.name} @ ${ref}`);
 
-    const metaText = await readProjectFile(p.id, 'metadata.json', ref);
+    const metaText = await readRepoFile(repo.name, 'metadata.json', ref);
     const meta = safeJson(metaText) || {};
 
     // 下载缩略图（可选）
     let thumbRel = '';
     const candidates = ['public/thumbnail.png', 'public/thumbnail.jpg', 'public/thumbnail.svg'];
     for (const c of candidates) {
-      const buf = await readProjectFile(p.id, c, ref, true);
+      const buf = await readRepoFile(repo.name, c, ref, true);
       if (buf && buf.length > 0) {
         const ext = path.extname(c);
-        const out = path.join(THUMBS_DIR, `${p.path}${ext}`);
+        const out = path.join(THUMBS_DIR, `${repo.name}${ext}`);
         await fs.writeFile(out, buf);
-        thumbRel = `thumbs/${p.path}${ext}`;
+        thumbRel = `thumbs/${repo.name}${ext}`;
         break;
       }
     }
 
     cards.push({
-      path: p.path,
-      name: p.name,
-      description: meta.description || p.description || '',
+      path: repo.name,
+      name: repo.name,
+      description: meta.description || repo.description || '',
       studentId: meta.studentId || '',
       studentName: meta.name || '',
-      projectTitle: meta.projectTitle || p.name,
+      projectTitle: meta.projectTitle || repo.name,
       track: meta.track || '',
       category: meta.category || '',
       tags: Array.isArray(meta.tags) ? meta.tags : [],
       thumbnail: thumbRel,
       video: meta.video || '',
-      submittedAt: meta.submittedAt || p.last_activity_at?.slice(0, 10) || '',
-      pagesUrl: guessPagesUrl(p),
-      repoUrl: p.web_url,
-      lastActivity: p.last_activity_at || '',
+      submittedAt: meta.submittedAt || repo.pushed_at?.slice(0, 10) || '',
+      pagesUrl: guessPagesUrl(repo.name),
+      repoUrl: repo.html_url,
+      lastActivity: repo.pushed_at || '',
       hasMetadata: Boolean(metaText),
     });
   }
 
-  // 5) 排序：先按学号，再按提交时间
+  // 4) 排序：先按学号，再按仓库名
   cards.sort((a, b) => {
     const s = (a.studentId || 'zzz').localeCompare(b.studentId || 'zzz');
     if (s !== 0) return s;
     return a.path.localeCompare(b.path);
   });
 
-  // 6) 统计信息
+  // 5) 统计信息
   const stats = {
     total: cards.length,
     withMetadata: cards.filter((c) => c.hasMetadata).length,
@@ -186,25 +184,25 @@ async function main() {
     categories: Array.from(new Set(cards.map((c) => c.category).filter(Boolean))).sort(),
   };
 
-  // 7) 渲染首页
+  // 6) 渲染首页
   const tplPath = path.join(__dirname, 'templates', 'index.html.ejs');
   const tpl = await fs.readFile(tplPath, 'utf-8');
   const html = ejs.render(tpl, {
     cards,
     stats,
-    group,
-    groupPath: GROUP_PATH,
+    org: { name: ORG, web_url: `https://github.com/orgs/${ORG}` },
+    orgPath: ORG,
     buildTime: new Date().toISOString(),
   });
   await fs.writeFile(path.join(OUT_DIR, 'index.html'), html, 'utf-8');
 
-  // 8) 拷贝静态资源
+  // 7) 拷贝静态资源
   const assetsSrc = path.join(__dirname, 'assets');
   if (await fs.stat(assetsSrc).catch(() => false)) {
     await copyDir(assetsSrc, path.join(OUT_DIR, 'assets'));
   }
 
-  // 9) 输出 JSON 给前端做二次过滤（客户端搜索等）
+  // 8) 输出 JSON 给前端做二次过滤（客户端搜索等）
   await fs.writeFile(
     path.join(OUT_DIR, 'works.json'),
     JSON.stringify({ buildTime: new Date().toISOString(), stats, cards }, null, 2),
