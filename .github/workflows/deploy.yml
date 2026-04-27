@@ -1,16 +1,20 @@
-# Portal CI: 调用 GitHub API 聚合所有同学作业 → 渲染静态首页 → 部署到 GitHub Pages
+# Portal CI: 调用 GitHub API 聚合所有同学作业（含私有仓库）→ 渲染静态首页 → 部署到 GitHub Pages
+#
+# 前置要求：
+#   在 portal 仓库 Settings → Secrets and variables → Actions 中设置：
+#     ORG_READ_TOKEN = Classic PAT（scope: repo），用于读取 Org 下私有仓库
+#
+# 触发时机：
+#   - 手动触发（workflow_dispatch）：截止日期后由 publish_after_deadline.py 自动调用，
+#     或助教在 GitHub Actions 页面手动点击 Run workflow
+#   - push 到 main 分支（更新门户模板/配置时自动触发）
 
 name: Build and Deploy Portal
 
 on:
   push:
     branches: [main]
-  schedule:
-    # 每日 02:00 UTC 定时构建
-    - cron: '0 2 * * *'
   workflow_dispatch:
-  repository_dispatch:
-    types: [student-push]
 
 permissions:
   contents: read
@@ -39,10 +43,10 @@ jobs:
         run: node build.js
         env:
           ORG: THU-Computational-Thinking-2026-Spring
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # ORG_READ_TOKEN: Classic PAT（scope: repo），必须设置，否则无法读取私有仓库
+          ORG_READ_TOKEN: ${{ secrets.ORG_READ_TOKEN }}
           # 逗号分隔，不参与聚合的仓库名
           EXCLUDED_REPOS: THU-Computational-Thinking-2026-Spring.github.io,template-homework
-          # 若学生仓库为 Private，可在仓库 Settings → Secrets 中添加 ORG_READ_TOKEN（PAT，Scope: repo）
 
       - name: List output
         run: ls -la public/

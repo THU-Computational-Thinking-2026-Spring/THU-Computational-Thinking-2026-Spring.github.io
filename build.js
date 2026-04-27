@@ -4,11 +4,12 @@
 // 环境变量：
 //   GITHUB_API     默认 https://api.github.com
 //   ORG            必填，例如 THU-Computational-Thinking-2026-Spring
-//   GITHUB_TOKEN   建议设置（GITHUB_TOKEN 或 PAT，Scope: repo / read:org）
+//   ORG_READ_TOKEN 必填（Classic PAT, scope: repo），用于读取私有仓库内容
+//                  在 portal 仓库 Settings → Secrets and variables → Actions 中设置
 //   EXCLUDED_REPOS 逗号分隔，不参与聚合的仓库名
 //
 // 本地调试：
-//   ORG=THU-Computational-Thinking-2026-Spring GITHUB_TOKEN=ghp_xxxx node build.js
+//   ORG=THU-Computational-Thinking-2026-Spring ORG_READ_TOKEN=ghp_xxxx node build.js
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -19,8 +20,14 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const GITHUB_API = (process.env.GITHUB_API || 'https://api.github.com').replace(/\/$/, '');
 const ORG = process.env.ORG || 'THU-Computational-Thinking-2026-Spring';
-// GITHUB_TOKEN 在 Actions 中由 secrets.GITHUB_TOKEN 自动注入
-const TOKEN = process.env.GITHUB_TOKEN || '';
+// 优先使用 ORG_READ_TOKEN（Classic PAT, scope: repo），以便读取私有仓库；
+// 若未设置则回退到 GITHUB_TOKEN（仅能读取公开仓库）
+const TOKEN = process.env.ORG_READ_TOKEN || process.env.GITHUB_TOKEN || '';
+
+if (!TOKEN) {
+  console.warn('[warn] 未设置 ORG_READ_TOKEN，私有仓库将无法被读取。');
+  console.warn('       请在 portal 仓库 Settings → Secrets → Actions 中添加 ORG_READ_TOKEN。');
+}
 const EXCLUDED = new Set(
   (process.env.EXCLUDED_REPOS || `${ORG}.github.io,template-homework`)
     .split(',')
@@ -113,8 +120,8 @@ async function copyDir(src, dest) {
 async function main() {
   console.log(`[portal] 构建开始  org=${ORG}  api=${GITHUB_API}  auth=${TOKEN ? 'token' : 'anonymous'}`);
 
-  // 1) 列出 org 下所有公开仓库
-  const rawRepos = await apiPaged(`/orgs/${encodeURIComponent(ORG)}/repos?type=public&sort=full_name`);
+  // 1) 列出 org 下所有仓库（含私有），需要 ORG_READ_TOKEN
+  const rawRepos = await apiPaged(`/orgs/${encodeURIComponent(ORG)}/repos?type=all&sort=full_name`);
   console.log(`[portal] org 下共 ${rawRepos.length} 个仓库`);
 
   // 2) 清理输出目录
